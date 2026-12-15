@@ -1,18 +1,12 @@
 # expo-chatbot
 
-Chat app. Replies come from GPT-6.2 Sol through a server route, in the language of the latest message. The API key stays in `.env` and is never shipped in the app.
+On-device chat. Qwen3 4B, the largest text model in react-native-executorch, runs on the phone. Replies follow the language of the latest message. Nothing is sent to a server.
 
 ## Run
 
 ```bash
 pnpm install
-cp .env.example .env
-```
-
-Set `OPENAI_API_KEY` in `.env`, then:
-
-```bash
 pnpm start
 ```
 
-Restart the dev server after changing `.env`. A production build calls `EXPO_PUBLIC_API_URL` instead of the dev server.
+The native runtime is not in Expo Go. Build a development client with `pnpm ios` or `pnpm android`. The first launch downloads the model onto the device.

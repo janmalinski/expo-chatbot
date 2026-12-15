@@ -10,16 +10,15 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useLLMChatSession } from 'react-native-executorch';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MessageBubble } from '@/components/chat/message-bubble';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { CHAT_MODEL_LABEL } from '@/constants/llm';
+import { CHAT_MODEL, CHAT_MODEL_LABEL, LLM_CONTEXT_MESSAGES, SYSTEM_PROMPT } from '@/constants/llm';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { ChatRequestError, streamChatReply } from '@/llm/chat-client';
-import { recentTurns, type ChatTurn } from '@/llm/messages';
 import {
   appendChatMessages,
   clearChatHistory,
@@ -31,29 +30,84 @@ type DisplayMessage = StoredChatMessage & {
   error?: string;
 };
 
+const GENERATION_CONFIG = { enableThinking: false };
+
 function createId(prefix: 'u' | 'a'): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function toTurns(messages: readonly DisplayMessage[]): ChatTurn[] {
-  return recentTurns(
-    messages
-      .filter((message) => !message.error)
-      .map((message) => ({ role: message.role, content: message.content })),
-  );
+function visibleReply(text: string): string {
+  const withoutClosed = text.replace(/<think>[\s\S]*?<\/think>/gi, '');
+  const open = withoutClosed.search(/<think>/i);
+  return open === -1 ? withoutClosed : withoutClosed.slice(0, open);
+}
+
+function toLlmMessages(history: readonly DisplayMessage[]) {
+  const recent = history
+    .filter((message) => !message.error && message.content.trim().length > 0)
+    .slice(-LLM_CONTEXT_MESSAGES);
+
+  return [
+    { role: 'system' as const, content: SYSTEM_PROMPT },
+    ...recent.map((message) => ({ role: message.role, content: message.content })),
+  ];
 }
 
 export function ChatScreen() {
+  const insets = useSafeAreaInsets();
+  const [ready, setReady] = useState(false);
+  const [seed, setSeed] = useState<DisplayMessage[]>([]);
+  const [sessionKey, setSessionKey] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadChatHistory().then((history) => {
+      if (cancelled) return;
+      setSeed(history);
+      setReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleClear = useCallback(async () => {
+    await clearChatHistory();
+    setSeed([]);
+    setSessionKey((key) => key + 1);
+  }, []);
+
+  if (!ready) {
+    return (
+      <ThemedView style={[styles.center, { paddingTop: insets.top }]}>
+        <ActivityIndicator size="large" color="#3c87f7" />
+        <ThemedText themeColor="textSecondary">Loading chat…</ThemedText>
+      </ThemedView>
+    );
+  }
+
+  return <ChatSession key={sessionKey} initialHistory={seed} onClear={handleClear} />;
+}
+
+type ChatSessionProps = {
+  initialHistory: DisplayMessage[];
+  onClear: () => Promise<void>;
+};
+
+function ChatSession({ initialHistory, onClear }: ChatSessionProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const messagesRef = useRef<DisplayMessage[]>([]);
-  const persistedIdsRef = useRef(new Set<string>());
-  const abortRef = useRef<AbortController | null>(null);
+  const messagesRef = useRef<DisplayMessage[]>(initialHistory);
+  const persistedIdsRef = useRef(new Set(initialHistory.map((message) => message.id)));
 
-  const [ready, setReady] = useState(false);
-  const [messages, setMessages] = useState<DisplayMessage[]>([]);
+  const [messages, setMessages] = useState<DisplayMessage[]>(initialHistory);
   const [input, setInput] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
+
+  const llm = useLLMChatSession(CHAT_MODEL, {
+    initialMessages: toLlmMessages(initialHistory),
+    generationConfig: GENERATION_CONFIG,
+  });
 
   const commit = useCallback((next: DisplayMessage[]) => {
     messagesRef.current = next;
@@ -70,20 +124,6 @@ export function ChatScreen() {
     if (fresh.length === 0) return;
     for (const message of fresh) persistedIdsRef.current.add(message.id);
     void appendChatMessages(fresh);
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    loadChatHistory().then((history) => {
-      if (cancelled) return;
-      messagesRef.current = history;
-      persistedIdsRef.current = new Set(history.map((message) => message.id));
-      setMessages(history);
-      setReady(true);
-    });
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
   useEffect(() => {
@@ -105,30 +145,29 @@ export function ChatScreen() {
   );
 
   const runGeneration = useCallback(
-    async (prior: readonly DisplayMessage[], assistantId: string) => {
-      const controller = new AbortController();
-      abortRef.current = controller;
+    async (text: string, assistantId: string) => {
+      if (!llm.sendMessage) return;
       setIsGenerating(true);
       let streamed = '';
 
       try {
-        await streamChatReply({
-          turns: toTurns(prior),
-          signal: controller.signal,
-          onDelta: (delta) => {
-            streamed += delta;
-            replaceAssistant(assistantId, { content: streamed, error: undefined });
-          },
+        await llm.sendMessage(text, (token) => {
+          streamed += token;
+          replaceAssistant(assistantId, { content: visibleReply(streamed), error: undefined });
         });
-        if (!controller.signal.aborted && streamed.trim().length === 0) {
-          throw new ChatRequestError('The model returned an empty reply.');
+        const visible = visibleReply(streamed).trim();
+        if (visible.length === 0) {
+          replaceAssistant(assistantId, {
+            content: '',
+            error: 'The model returned an empty reply.',
+          });
+          return;
         }
+        replaceAssistant(assistantId, { content: visible, error: undefined });
       } catch (error) {
-        if (controller.signal.aborted) return;
-        const message = error instanceof ChatRequestError ? error.message : 'The reply failed.';
-        replaceAssistant(assistantId, { content: streamed, error: message });
+        const message = error instanceof Error ? error.message : 'The reply failed.';
+        replaceAssistant(assistantId, { content: visibleReply(streamed).trim(), error: message });
       } finally {
-        if (abortRef.current === controller) abortRef.current = null;
         setIsGenerating(false);
         const assistant = messagesRef.current.find((message) => message.id === assistantId);
         if (assistant && assistant.content.trim().length === 0 && !assistant.error) {
@@ -137,41 +176,47 @@ export function ChatScreen() {
         persistFresh();
       }
     },
-    [commit, persistFresh, replaceAssistant],
+    [commit, llm, persistFresh, replaceAssistant],
   );
 
   const handleSend = useCallback(() => {
     const text = input.trim();
-    if (!text || isGenerating) return;
+    if (!text || isGenerating || !llm.isReady || !llm.sendMessage) return;
 
     const userMessage: DisplayMessage = { id: createId('u'), role: 'user', content: text };
     const assistantId = createId('a');
-    const prior = [...messagesRef.current, userMessage];
     setInput('');
-    commit([...prior, { id: assistantId, role: 'assistant', content: '' }]);
-    void runGeneration(prior, assistantId);
-  }, [commit, input, isGenerating, runGeneration]);
+    commit([
+      ...messagesRef.current,
+      userMessage,
+      { id: assistantId, role: 'assistant', content: '' },
+    ]);
+    void runGeneration(text, assistantId);
+  }, [commit, input, isGenerating, llm.isReady, llm.sendMessage, runGeneration]);
 
   const handleRetry = useCallback(() => {
-    if (isGenerating) return;
-    const prior = messagesRef.current.filter((message) => !message.error && message.content.trim().length > 0);
-    if (prior[prior.length - 1]?.role !== 'user') return;
+    if (isGenerating || !llm.isReady || !llm.sendMessage) return;
+    const prior = messagesRef.current.filter(
+      (message) => !message.error && message.content.trim().length > 0,
+    );
+    const lastUser = [...prior].reverse().find((message) => message.role === 'user');
+    if (!lastUser) return;
     const assistantId = createId('a');
     commit([...prior, { id: assistantId, role: 'assistant', content: '' }]);
-    void runGeneration(prior, assistantId);
-  }, [commit, isGenerating, runGeneration]);
+    void runGeneration(lastUser.content, assistantId);
+  }, [commit, isGenerating, llm.isReady, llm.sendMessage, runGeneration]);
 
   const handleStop = useCallback(() => {
-    abortRef.current?.abort();
-  }, []);
+    llm.stop?.();
+    setIsGenerating(false);
+    persistFresh();
+  }, [llm, persistFresh]);
 
-  const handleClear = useCallback(() => {
+  const handleReset = useCallback(() => {
     if (isGenerating) return;
-    abortRef.current?.abort();
-    void clearChatHistory();
-    persistedIdsRef.current = new Set();
-    commit([]);
-  }, [commit, isGenerating]);
+    llm.stop?.();
+    void onClear();
+  }, [isGenerating, llm, onClear]);
 
   const listData = useMemo(() => {
     const reversed = messages.slice();
@@ -212,11 +257,27 @@ export function ChatScreen() {
     [failedId, handleRetry, isGenerating],
   );
 
-  if (!ready) {
+  if (!llm.isReady) {
+    const percent = Math.round(llm.downloadProgress);
+    const downloading = percent > 0 && percent < 100;
     return (
       <ThemedView style={[styles.center, { paddingTop: insets.top }]}>
         <ActivityIndicator size="large" color="#3c87f7" />
-        <ThemedText themeColor="textSecondary">Loading chat…</ThemedText>
+        <ThemedText type="subtitle" style={styles.centerTitle}>
+          {downloading ? 'Downloading model' : 'Preparing model'}
+        </ThemedText>
+        <ThemedText themeColor="textSecondary" style={styles.centerText}>
+          {llm.error
+            ? `Failed to load: ${llm.error.message}`
+            : downloading
+              ? `Downloading ${CHAT_MODEL_LABEL}… ${percent}%`
+              : 'Loading the on-device model…'}
+        </ThemedText>
+        {downloading && !llm.error ? (
+          <View style={[styles.progressTrack, { backgroundColor: theme.backgroundElement }]}>
+            <View style={[styles.progressFill, { width: `${Math.max(percent, 2)}%` }]} />
+          </View>
+        ) : null}
       </ThemedView>
     );
   }
@@ -227,12 +288,12 @@ export function ChatScreen() {
         <View style={styles.headerText}>
           <ThemedText type="subtitle">Chat</ThemedText>
           <ThemedText type="small" themeColor="textSecondary">
-            {CHAT_MODEL_LABEL}
+            {CHAT_MODEL_LABEL} · on device
           </ThemedText>
         </View>
         {messages.length > 0 ? (
           <Pressable
-            onPress={handleClear}
+            onPress={handleReset}
             disabled={isGenerating}
             accessibilityRole="button"
             accessibilityLabel="Clear chat"
@@ -328,7 +389,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.four,
     gap: Spacing.three,
   },
+  centerTitle: { marginTop: Spacing.two },
   centerText: { textAlign: 'center' },
+  progressTrack: {
+    width: '80%',
+    height: 6,
+    borderRadius: 3,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    backgroundColor: '#3c87f7',
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
