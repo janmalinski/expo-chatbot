@@ -1,6 +1,6 @@
 # expo-chatbot
 
-A React Native chat that runs Qwen3 4B on the phone through [react-native-executorch](https://github.com/software-mansion/react-native-executorch). The reply follows the language of the latest message, and nothing is sent to a server.
+A React Native chat that runs Llama 3.2 3B on the phone through [react-native-executorch](https://github.com/software-mansion/react-native-executorch). The reply follows the language of the latest message, and nothing is sent to a server.
 
 ![Chat on iPhone](docs/screenshot.png)
 

@@ -1,17 +1,14 @@
 import { models } from 'react-native-executorch';
 
 /**
- * Largest text model in the react-native-executorch registry.
+ * Largest Llama in the react-native-executorch registry.
  *
- * Qwen3 4B is the high-capacity multilingual chat model. `.DEFAULT` picks MLX
- * on Apple silicon and XNNPACK on Android.
- *
- * Thinking is left off. Qwen3 otherwise drafts in English, and that draft
- * pulls the answer out of the user's language.
+ * Llama 3.2 3B is the instruction-tuned multilingual chat model. `.DEFAULT`
+ * picks MLX on Apple silicon and XNNPACK on Android.
  */
-export const CHAT_MODEL = models.llm.QWEN3_4B.DEFAULT;
+export const CHAT_MODEL = models.llm.LLAMA3_2_3B.DEFAULT;
 
-export const CHAT_MODEL_LABEL = 'Qwen3 4B';
+export const CHAT_MODEL_LABEL = 'Llama 3.2 3B';
 
 /** Turns kept in the on-device context. The transcript on disk keeps the rest. */
 export const LLM_CONTEXT_MESSAGES = 24;

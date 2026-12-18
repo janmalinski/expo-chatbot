@@ -30,8 +30,6 @@ type DisplayMessage = StoredChatMessage & {
   error?: string;
 };
 
-const GENERATION_CONFIG = { enableThinking: false };
-
 function createId(prefix: 'u' | 'a'): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -106,7 +104,6 @@ function ChatSession({ initialHistory, onClear }: ChatSessionProps) {
 
   const llm = useLLMChatSession(CHAT_MODEL, {
     initialMessages: toLlmMessages(initialHistory),
-    generationConfig: GENERATION_CONFIG,
   });
 
   const commit = useCallback((next: DisplayMessage[]) => {
