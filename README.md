@@ -4,13 +4,37 @@ A React Native chat that runs Llama 3.2 3B on the phone through [react-native-ex
 
 ![Chat on iPhone](docs/screenshot.png)
 
+## Requirements
+
+- Node.js 22+
+- pnpm
+- Xcode for iOS, or Android Studio for Android
+- A development build. Expo Go does not include the ExecuTorch runtime.
+
 ## Run
 
 ```bash
 pnpm install
-pnpm start
+pnpm ios
+# or
+pnpm android
 ```
 
-The native runtime is not in Expo Go. Build a development client with `pnpm ios` or `pnpm android`. The first launch downloads the model onto the device.
+The first launch downloads the model onto the device. Later launches load it from local storage.
 
-The model choice, the on-device context window, and the system prompt live in `src/constants/llm.ts`. The screen that streams tokens and keeps the transcript on disk is `src/components/chat/chat-screen.tsx`.
+Useful scripts:
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+```
+
+## Where things live
+
+- `src/constants/llm.ts` — model choice
+- `src/constants/prompt.ts` — system prompt and on-device context window
+- `src/components/chat/chat-screen.tsx` — token streaming, stop, retry, and persistence
+- `src/storage/chat-history.ts` — NDJSON transcript on disk
+
+The model stays on the device. Chat history is stored in the app documents directory and is not uploaded.
