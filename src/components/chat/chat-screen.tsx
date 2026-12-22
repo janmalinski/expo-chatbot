@@ -13,10 +13,12 @@ import {
 import { useLLMChatSession } from 'react-native-executorch';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { toLlmMessages } from '@/chat/llm-messages';
+import { visibleReply } from '@/chat/visible-reply';
 import { MessageBubble } from '@/components/chat/message-bubble';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { CHAT_MODEL, CHAT_MODEL_LABEL, LLM_CONTEXT_MESSAGES, SYSTEM_PROMPT } from '@/constants/llm';
+import { CHAT_MODEL, CHAT_MODEL_LABEL } from '@/constants/llm';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import {
@@ -32,23 +34,6 @@ type DisplayMessage = StoredChatMessage & {
 
 function createId(prefix: 'u' | 'a'): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-function visibleReply(text: string): string {
-  const withoutClosed = text.replace(/<think>[\s\S]*?<\/think>/gi, '');
-  const open = withoutClosed.search(/<think>/i);
-  return open === -1 ? withoutClosed : withoutClosed.slice(0, open);
-}
-
-function toLlmMessages(history: readonly DisplayMessage[]) {
-  const recent = history
-    .filter((message) => !message.error && message.content.trim().length > 0)
-    .slice(-LLM_CONTEXT_MESSAGES);
-
-  return [
-    { role: 'system' as const, content: SYSTEM_PROMPT },
-    ...recent.map((message) => ({ role: message.role, content: message.content })),
-  ];
 }
 
 export function ChatScreen() {

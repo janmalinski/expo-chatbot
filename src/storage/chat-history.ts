@@ -53,6 +53,14 @@ function parseNdjsonHistory(raw: string): StoredChatMessage[] {
   return messages;
 }
 
+/** Parses either the current NDJSON log or the older JSON-array transcript. */
+export function parseChatHistory(raw: string): StoredChatMessage[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith('[')) return parseArrayHistory(trimmed);
+  return parseNdjsonHistory(raw);
+}
+
 function toNdjson(messages: readonly StoredChatMessage[]): string {
   const lines = persistable(messages).map((message) => JSON.stringify(message));
   return lines.length > 0 ? `${lines.join('\n')}\n` : '';
@@ -76,16 +84,11 @@ export async function loadChatHistory(): Promise<StoredChatMessage[]> {
     if (!file.exists) return [];
 
     const raw = await file.text();
-    const trimmed = raw.trim();
-    if (!trimmed) return [];
-
-    if (trimmed.startsWith('[')) {
-      const messages = parseArrayHistory(trimmed);
+    const messages = parseChatHistory(raw);
+    if (raw.trim().startsWith('[')) {
       await writeNdjson(messages);
-      return messages;
     }
-
-    return parseNdjsonHistory(raw);
+    return messages;
   } catch {
     return [];
   }

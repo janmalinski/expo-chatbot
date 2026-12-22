@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
+import { MarkdownText } from '@/components/chat/markdown-text';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -40,7 +41,11 @@ export const MessageBubble = memo(function MessageBubble({
         ) : (
           <View style={styles.copy}>
             {content.length > 0 ? (
-              <ThemedText style={[styles.text, isUser && styles.textUser]}>{content}</ThemedText>
+              isUser ? (
+                <ThemedText style={[styles.text, styles.textUser]}>{content}</ThemedText>
+              ) : (
+                <MarkdownText content={content} color={theme.text} />
+              )
             ) : null}
             {error ? (
               <ThemedText type="small" themeColor="textSecondary">
